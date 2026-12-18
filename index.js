@@ -1,0 +1,162 @@
+require("dotenv").config();
+const { Bot, InlineKeyboard } = require("grammy");
+const { execFile } = require("child_process");
+const fs = require("fs");
+const path = require("path");
+const os = require("os");
+const crypto = require("crypto");
+
+const token = process.env.BOT_TOKEN;
+if (!token) throw new Error("BOT_TOKEN is missing. Set it in your hosting environment.");
+
+const bot = new Bot(token);
+const ADMIN_ID = Number(process.env.ADMIN_ID || "8311162750");
+const CHANNEL = process.env.FORCE_CHANNEL || "@panelreza";
+const CHANNEL_URL = process.env.FORCE_CHANNEL_URL || "https://t.me/panelreza";
+const MAX_FILE_MB = Number(process.env.MAX_FILE_MB || 49);
+const DATA_FILE = path.join(__dirname, "bot-data.json");
+
+function loadData() {
+  try { return JSON.parse(fs.readFileSync(DATA_FILE, "utf8")); }
+  catch { return { users: [], blocked: [] }; }
+}
+let data = loadData();
+function saveData() {
+  fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2));
+}
+function isAdmin(ctx) { return ctx.from?.id === ADMIN_ID; }
+function rememberUser(ctx) {
+  const id = ctx.from?.id;
+  if (id && !data.users.includes(id)) { data.users.push(id); saveData(); }
+}
+async function joined(ctx) {
+  if (isAdmin(ctx)) return true;
+  try {
+    const m = await ctx.api.getChatMember(CHANNEL, ctx.from.id);
+    return ["member", "administrator", "creator"].includes(m.status);
+  } catch (e) {
+    console.error("Membership check failed:", e.message);
+    return false;
+  }
+}
+async function gate(ctx) {
+  if (data.blocked.includes(ctx.from.id)) {
+    await ctx.reply("دسترسی شما به ربات مسدود شده است.");
+    return false;
+  }
+  if (!(await joined(ctx))) {
+    await ctx.reply("برای استفاده از ربات ابتدا عضو کانال زیر شوید و سپس بررسی عضویت را بزنید.", {
+      reply_markup: new InlineKeyboard()
+        .url("عضویت در کانال", CHANNEL_URL).row()
+        .text("بررسی عضویت", "check_join")
+    });
+    return false;
+  }
+  return true;
+}
+const menu = new InlineKeyboard()
+  .text("دانلود پست", "help_post").row()
+  .text("راهنما", "help");
+bot.command("start", async ctx => {
+  rememberUser(ctx);
+  await ctx.reply("سلام! لینک عمومی پست، ریلز یا ویدیوی اینستاگرام را ارسال کن تا فایل آن را برایت دریافت کنم.", { reply_markup: menu });
+});
+bot.callbackQuery("check_join", async ctx => {
+  await ctx.answerCallbackQuery();
+  if (await joined(ctx)) await ctx.reply("عضویت تأیید شد. حالا لینک اینستاگرام را ارسال کن.", { reply_markup: menu });
+  else await ctx.reply("هنوز عضویت شما تأیید نشده است. ابتدا عضو کانال شوید.");
+});
+bot.callbackQuery("help_post", async ctx => {
+  await ctx.answerCallbackQuery();
+  await ctx.reply("لینک عمومی پست یا ریلز اینستاگرام را کپی و همین‌جا ارسال کن.");
+});
+bot.callbackQuery("help", async ctx => {
+  await ctx.answerCallbackQuery();
+  await ctx.reply("۱) در اینستاگرام گزینه Copy link را بزن.\n۲) لینک را برای ربات بفرست.\n۳) ربات تلاش می‌کند فایل را دانلود و ارسال کند.\n\nمحتوای خصوصی یا نیازمند ورود ممکن است قابل دریافت نباشد.");
+});
+
+function runYtDlp(url, out) {
+  return new Promise((resolve, reject) => {
+    execFile("yt-dlp", ["--no-playlist", "--max-filesize", `${MAX_FILE_MB}M`, "-o", out, url],
+      { timeout: 120000, maxBuffer: 5 * 1024 * 1024 },
+      (err, stdout, stderr) => err ? reject(new Error(stderr || err.message)) : resolve(stdout));
+  });
+}
+bot.on("message:text", async ctx => {
+  rememberUser(ctx);
+  const text = ctx.message.text.trim();
+  if (text.startsWith("/")) return;
+  if (!(await gate(ctx))) return;
+  const match = text.match(/https?:\/\/(?:www\.)?instagram\.com\/[^\s]+/i);
+  if (!match) {
+    await ctx.reply("لطفاً لینک اینستاگرام را ارسال کن. از گزینه Copy link در اینستاگرام استفاده کن.");
+    return;
+  }
+  const url = match[0].replace(/[),.]+$/, "");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "igbot-"));
+  const out = path.join(dir, "%(id)s.%(ext)s");
+  await ctx.reply("در حال دریافت فایل…");
+  try {
+    await runYtDlp(url, out);
+    const files = fs.readdirSync(dir).map(f => path.join(dir, f)).filter(f => fs.statSync(f).isFile());
+    if (!files.length) throw new Error("فایلی دریافت نشد.");
+    for (const file of files) {
+      const size = fs.statSync(file).size;
+      if (size > MAX_FILE_MB * 1024 * 1024) throw new Error("حجم فایل از محدودیت مجاز بیشتر است.");
+      const stream = fs.createReadStream(file);
+      const ext = path.extname(file).toLowerCase();
+      if ([".jpg", ".jpeg", ".png", ".webp"].includes(ext))
+        await ctx.replyWithPhoto(new (require("grammy").InputFile)(stream, path.basename(file)));
+      else if ([".mp4", ".mov", ".m4v"].includes(ext))
+        await ctx.replyWithVideo(new (require("grammy").InputFile)(stream, path.basename(file)));
+      else
+        await ctx.replyWithDocument(new (require("grammy").InputFile)(stream, path.basename(file)));
+    }
+  } catch (e) {
+    console.error(e);
+    await ctx.reply("دانلود انجام نشد. ممکن است لینک خصوصی باشد یا میزبان yt-dlp را نصب نکرده باشد.\nجزئیات: " + String(e.message).slice(0, 700));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+bot.command("admin", async ctx => {
+  if (!isAdmin(ctx)) return;
+  await ctx.reply(
+    `پنل مدیریت\nکاربران: ${data.users.length}\nمسدودشده‌ها: ${data.blocked.length}\n\nدستورها:\n/users - فهرست شناسه‌ها\n/block ID - مسدودسازی\n/unblock ID - رفع مسدودی\n/broadcast متن - ارسال همگانی`
+  );
+});
+bot.command("users", async ctx => {
+  if (!isAdmin(ctx)) return;
+  const list = data.users.slice(-100);
+  await ctx.reply(list.length ? list.join("\n") : "هنوز کاربری ثبت نشده است.");
+});
+bot.command("block", async ctx => {
+  if (!isAdmin(ctx)) return;
+  const id = Number(ctx.match);
+  if (!Number.isSafeInteger(id)) return ctx.reply("استفاده: /block 123456789");
+  if (!data.blocked.includes(id)) data.blocked.push(id);
+  saveData();
+  await ctx.reply(`کاربر ${id} مسدود شد.`);
+});
+bot.command("unblock", async ctx => {
+  if (!isAdmin(ctx)) return;
+  const id = Number(ctx.match);
+  if (!Number.isSafeInteger(id)) return ctx.reply("استفاده: /unblock 123456789");
+  data.blocked = data.blocked.filter(x => x !== id);
+  saveData();
+  await ctx.reply(`مسدودی ${id} برداشته شد.`);
+});
+bot.command("broadcast", async ctx => {
+  if (!isAdmin(ctx)) return;
+  const msg = ctx.match;
+  if (!msg) return ctx.reply("استفاده: /broadcast متن پیام");
+  let sent = 0;
+  for (const id of data.users) {
+    try { await ctx.api.sendMessage(id, msg); sent++; } catch {}
+  }
+  await ctx.reply(`پیام برای ${sent} کاربر ارسال شد.`);
+});
+
+bot.catch(err => console.error("Bot error:", err));
+bot.start({ onStart: info => console.log(`Bot @${info.username} started (polling)` ) });
