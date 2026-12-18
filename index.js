@@ -61,20 +61,27 @@ const menu = new InlineKeyboard()
   .text("راهنما", "help");
 bot.command("start", async ctx => {
   rememberUser(ctx);
+  if (!(await gate(ctx))) return;
   await ctx.reply("سلام! لینک عمومی پست، ریلز یا ویدیوی اینستاگرام را ارسال کن تا فایل آن را برایت دریافت کنم.", { reply_markup: menu });
 });
 bot.callbackQuery("check_join", async ctx => {
   await ctx.answerCallbackQuery();
+  if (data.blocked.includes(ctx.from.id)) {
+    await ctx.reply("دسترسی شما به ربات مسدود شده است.");
+    return;
+  }
   if (await joined(ctx)) await ctx.reply("عضویت تأیید شد. حالا لینک اینستاگرام را ارسال کن.", { reply_markup: menu });
-  else await ctx.reply("هنوز عضویت شما تأیید نشده است. ابتدا عضو کانال شوید.");
+  else await ctx.reply("هنوز عضویت شما تأیید نشده است. اگر عضو کانال هستی، چند لحظه بعد دوباره بررسی کن.");
 });
 bot.callbackQuery("help_post", async ctx => {
   await ctx.answerCallbackQuery();
+  if (!(await gate(ctx))) return;
   await ctx.reply("لینک عمومی پست یا ریلز اینستاگرام را کپی و همین‌جا ارسال کن.");
 });
 bot.callbackQuery("help", async ctx => {
   await ctx.answerCallbackQuery();
-  await ctx.reply("۱) در اینستاگرام گزینه Copy link را بزن.\n۲) لینک را برای ربات بفرست.\n۳) ربات تلاش می‌کند فایل را دانلود و ارسال کند.\n\nمحتوای خصوصی یا نیازمند ورود ممکن است قابل دریافت نباشد.");
+  if (!(await gate(ctx))) return;
+  await ctx.reply("۱) در اینستاگرام گزینه Copy link را بزن.\\n۲) لینک را برای ربات بفرست.\\n۳) ربات تلاش می‌کند فایل را دانلود و ارسال کند.\\n\\nمحتوای خصوصی یا نیازمند ورود ممکن است قابل دریافت نباشد.");
 });
 
 
@@ -130,8 +137,21 @@ async function ensureYtDlp() {
 
 function runYtDlp(url, out) {
   return new Promise((resolve, reject) => {
-    execFile(YTDLP_PATH, ["--no-playlist", "--max-filesize", `${MAX_FILE_MB}M`, "-o", out, url],
-      { timeout: 120000, maxBuffer: 5 * 1024 * 1024 },
+    execFile(YTDLP_PATH, [
+      "--no-playlist",
+      "--no-warnings",
+      "--no-progress",
+      "--socket-timeout", "12",
+      "--retries", "1",
+      "--fragment-retries", "1",
+      "--concurrent-fragments", "4",
+      "--max-filesize", `${MAX_FILE_MB}M`,
+      "-f", "bv*+ba/b",
+      "--merge-output-format", "mp4",
+      "-o", out,
+      url
+    ],
+      { timeout: 90000, maxBuffer: 5 * 1024 * 1024 },
       (err, stdout, stderr) => err ? reject(new Error(stderr || err.message)) : resolve(stdout));
   });
 }
@@ -171,6 +191,11 @@ bot.on("message:text", async ctx => {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+bot.command("help", async ctx => {
+  if (!(await gate(ctx))) return;
+  await ctx.reply("لینک عمومی پست یا ریلز اینستاگرام را از گزینه Copy link بگیر و همین‌جا بفرست. محتوای خصوصی ممکن است قابل دانلود نباشد.");
 });
 
 bot.command("admin", async ctx => {
@@ -218,6 +243,17 @@ bot.catch(err => console.error("Bot error:", err));
   } catch (e) {
     console.error("Automatic yt-dlp installation failed:", e.message);
     console.error("The bot will start, but Instagram downloads will not work until yt-dlp is available.");
+  }
+  try {
+    await bot.api.setMyCommands([
+      { command: "start", description: "شروع ربات" },
+      { command: "help", description: "راهنمای دانلود" },
+      { command: "admin", description: "پنل مدیریت (مدیر)" }
+    ]);
+    await bot.api.setChatMenuButton({ menu_button: { type: "commands" } });
+    console.log("Telegram command menu configured.");
+  } catch (e) {
+    console.error("Could not configure Telegram menu button:", e.message);
   }
   bot.start({ onStart: info => console.log(`Bot @${info.username} started (polling)` ) });
 })();
