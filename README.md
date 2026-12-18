@@ -26,8 +26,10 @@ Node.js + grammY polling bot. Users join `@panelreza`, then send a copied public
 This bot does not read Instagram DMs or automatically bridge an Instagram account to Telegram. Users must copy the Instagram URL and send it to the Telegram bot. Private/login-gated posts may not be downloadable. Downloading depends on `yt-dlp` being installed on the host and Instagram allowing access.
 
 
-## Version 1.3 updates
-- `/start` now enforces channel membership before showing the main menu.
-- Telegram command menu is configured with `/start`, `/help`, and `/admin` and the chat menu button is set to Commands.
-- Downloader uses parallel fragment downloads and shorter retry/socket timeouts where supported. Actual speed still depends on Instagram and the host network.
-- For membership verification, the bot must be an administrator in `@panelreza`; confirm `FORCE_CHANNEL=@panelreza` is set correctly.
+## Version 1.4
+- Admin panel has buttons to add required channels, view the channel list, and start a broadcast.
+- Add a public channel by sending `@channelusername`; add a private channel by sending `-100CHANNELID | https://t.me/+invite`.
+- The bot checks membership in the default `@panelreza` channel and all additional channels.
+- Broadcast reaches users who have previously started the bot and are saved in `bot-data.json`; Telegram cannot message arbitrary users who have never opened the bot.
+- The bot must be an administrator in every required channel.
+- Remove an added channel with `/removechannel @channel`. The default channel remains required.

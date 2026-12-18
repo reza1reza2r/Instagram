@@ -19,12 +19,29 @@ const MAX_FILE_MB = Number(process.env.MAX_FILE_MB || 49);
 const DATA_FILE = path.join(__dirname, "bot-data.json");
 
 function loadData() {
-  try { return JSON.parse(fs.readFileSync(DATA_FILE, "utf8")); }
-  catch { return { users: [], blocked: [] }; }
+  try {
+    const saved = JSON.parse(fs.readFileSync(DATA_FILE, "utf8"));
+    return { users: Array.isArray(saved.users) ? saved.users : [],
+      blocked: Array.isArray(saved.blocked) ? saved.blocked : [],
+      channels: Array.isArray(saved.channels) ? saved.channels : [] };
+  } catch { return { users: [], blocked: [], channels: [] }; }
 }
 let data = loadData();
 function saveData() {
   fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2));
+}
+const adminInput = new Map();
+function requiredChannels() {
+  const names = data.channels.map(c => c.username).filter(Boolean);
+  if (!names.includes(CHANNEL)) names.unshift(CHANNEL);
+  return [...new Set(names)];
+}
+function adminKeyboard() {
+  return new InlineKeyboard()
+    .text("➕ افزودن کانال", "admin_add_channel").row()
+    .text("📋 کانال‌های اجباری", "admin_channels").row()
+    .text("📢 ارسال پیام همگانی", "admin_broadcast").row()
+    .text("📊 آمار کاربران", "admin_stats");
 }
 function isAdmin(ctx) { return ctx.from?.id === ADMIN_ID; }
 function rememberUser(ctx) {
@@ -34,8 +51,11 @@ function rememberUser(ctx) {
 async function joined(ctx) {
   if (isAdmin(ctx)) return true;
   try {
-    const m = await ctx.api.getChatMember(CHANNEL, ctx.from.id);
-    return ["member", "administrator", "creator"].includes(m.status);
+    for (const channel of requiredChannels()) {
+      const m = await ctx.api.getChatMember(channel, ctx.from.id);
+      if (!["member", "administrator", "creator"].includes(m.status)) return false;
+    }
+    return true;
   } catch (e) {
     console.error("Membership check failed:", e.message);
     return false;
@@ -47,11 +67,14 @@ async function gate(ctx) {
     return false;
   }
   if (!(await joined(ctx))) {
-    await ctx.reply("برای استفاده از ربات ابتدا عضو کانال زیر شوید و سپس بررسی عضویت را بزنید.", {
-      reply_markup: new InlineKeyboard()
-        .url("عضویت در کانال", CHANNEL_URL).row()
-        .text("بررسی عضویت", "check_join")
-    });
+    const kb = new InlineKeyboard();
+    for (const channel of requiredChannels()) {
+      const extra = data.channels.find(c => c.username === channel);
+      const url = extra?.url || (channel.startsWith("@") ? `https://t.me/${channel.slice(1)}` : CHANNEL_URL);
+      kb.url(`عضویت در ${channel}`, url).row();
+    }
+    kb.text("بررسی عضویت", "check_join");
+    await ctx.reply("برای استفاده از ربات باید عضو تمام کانال‌های زیر شوی؛ سپس بررسی عضویت را بزن.", { reply_markup: kb });
     return false;
   }
   return true;
@@ -158,6 +181,38 @@ function runYtDlp(url, out) {
 bot.on("message:text", async ctx => {
   rememberUser(ctx);
   const text = ctx.message.text.trim();
+
+  if (isAdmin(ctx) && adminInput.has(ctx.from.id)) {
+    const action = adminInput.get(ctx.from.id);
+    adminInput.delete(ctx.from.id);
+    if (action === "add_channel") {
+      const parts = text.split("|").map(v => v.trim());
+      const username = parts[0];
+      const url = parts[1] || (username.startsWith("@") ? `https://t.me/${username.slice(1)}` : "");
+      if (!username || (!username.startsWith("@") && !/^-100\\d+$/.test(username)) || !url) {
+        await ctx.reply("اطلاعات کانال نامعتبر است. برای عمومی @channel و برای خصوصی -100... | لینک دعوت را بفرست.");
+        return;
+      }
+      if (requiredChannels().includes(username)) {
+        await ctx.reply("این کانال از قبل اجباری است.");
+        return;
+      }
+      data.channels.push({ username, url });
+      saveData();
+      await ctx.reply(`کانال ${username} اضافه شد. ربات را در آن کانال ادمین کن.`, { reply_markup: adminKeyboard() });
+      return;
+    }
+    if (action === "broadcast") {
+      let sent = 0, failed = 0;
+      await ctx.reply(`ارسال پیام برای ${data.users.length} کاربر شروع شد...`);
+      for (const id of data.users) {
+        try { await ctx.api.sendMessage(id, text); sent++; }
+        catch { failed++; }
+      }
+      await ctx.reply(`ارسال تمام شد.\\nموفق: ${sent}\\nناموفق: ${failed}`, { reply_markup: adminKeyboard() });
+      return;
+    }
+  }
   if (text.startsWith("/")) return;
   if (!(await gate(ctx))) return;
   const match = text.match(/https?:\/\/(?:www\.)?instagram\.com\/[^\s]+/i);
@@ -200,10 +255,41 @@ bot.command("help", async ctx => {
 
 bot.command("admin", async ctx => {
   if (!isAdmin(ctx)) return;
-  await ctx.reply(
-    `پنل مدیریت\nکاربران: ${data.users.length}\nمسدودشده‌ها: ${data.blocked.length}\n\nدستورها:\n/users - فهرست شناسه‌ها\n/block ID - مسدودسازی\n/unblock ID - رفع مسدودی\n/broadcast متن - ارسال همگانی`
-  );
+  await ctx.reply(`پنل مدیریت\\nکاربران: ${data.users.length}\\nمسدودشده‌ها: ${data.blocked.length}\\nکانال‌های اجباری: ${requiredChannels().length}`, { reply_markup: adminKeyboard() });
 });
+bot.callbackQuery("admin_stats", async ctx => {
+  await ctx.answerCallbackQuery();
+  if (!isAdmin(ctx)) return;
+  await ctx.reply(`کاربران: ${data.users.length}\\nمسدودشده‌ها: ${data.blocked.length}\\nکانال‌های اجباری: ${requiredChannels().length}`, { reply_markup: adminKeyboard() });
+});
+bot.callbackQuery("admin_add_channel", async ctx => {
+  await ctx.answerCallbackQuery();
+  if (!isAdmin(ctx)) return;
+  adminInput.set(ctx.from.id, "add_channel");
+  await ctx.reply("شناسه کانال را بفرست. مثال کانال عمومی: @mychannel\\nبرای کانال خصوصی: -1001234567890 | https://t.me/+InviteLink\\nربات باید در کانال ادمین باشد.");
+});
+bot.callbackQuery("admin_channels", async ctx => {
+  await ctx.answerCallbackQuery();
+  if (!isAdmin(ctx)) return;
+  const list = requiredChannels().map(ch => `${ch}${data.channels.some(c => c.username === ch) ? "" : " (پیش‌فرض)"}`);
+  await ctx.reply(`کانال‌های اجباری فعلی:\\n${list.join("\\n")}\\nحذف کانال افزوده‌شده: /removechannel @channel`, { reply_markup: adminKeyboard() });
+});
+bot.callbackQuery("admin_broadcast", async ctx => {
+  await ctx.answerCallbackQuery();
+  if (!isAdmin(ctx)) return;
+  adminInput.set(ctx.from.id, "broadcast");
+  await ctx.reply("متن پیامی را که می‌خواهی برای تمام کاربران ثبت‌شده ارسال شود بفرست.");
+});
+bot.command("removechannel", async ctx => {
+  if (!isAdmin(ctx)) return;
+  const channel = String(ctx.match || "").trim();
+  if (!channel) return ctx.reply("استفاده: /removechannel @channel");
+  const old = data.channels.length;
+  data.channels = data.channels.filter(c => c.username !== channel);
+  saveData();
+  await ctx.reply(old === data.channels.length ? "کانال افزوده‌شده‌ای با این شناسه پیدا نشد." : `کانال ${channel} حذف شد. کانال پیش‌فرض @panelreza حذف نمی‌شود.`);
+});
+
 bot.command("users", async ctx => {
   if (!isAdmin(ctx)) return;
   const list = data.users.slice(-100);
