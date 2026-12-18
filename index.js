@@ -5,6 +5,8 @@ const fs = require("fs");
 const path = require("path");
 const os = require("os");
 const crypto = require("crypto");
+const https = require("https");
+const { pipeline } = require("stream");
 
 const token = process.env.BOT_TOKEN;
 if (!token) throw new Error("BOT_TOKEN is missing. Set it in your hosting environment.");
@@ -75,9 +77,60 @@ bot.callbackQuery("help", async ctx => {
   await ctx.reply("۱) در اینستاگرام گزینه Copy link را بزن.\n۲) لینک را برای ربات بفرست.\n۳) ربات تلاش می‌کند فایل را دانلود و ارسال کند.\n\nمحتوای خصوصی یا نیازمند ورود ممکن است قابل دریافت نباشد.");
 });
 
+
+const BIN_DIR = path.join(__dirname, ".bin");
+const YTDLP_PATH = path.join(BIN_DIR, "yt-dlp");
+
+function downloadFile(url, destination, redirects = 5) {
+  return new Promise((resolve, reject) => {
+    https.get(url, response => {
+      if ([301, 302, 303, 307, 308].includes(response.statusCode) && response.headers.location) {
+        response.resume();
+        if (redirects <= 0) return reject(new Error("Too many download redirects"));
+        return resolve(downloadFile(response.headers.location, destination, redirects - 1));
+      }
+      if (response.statusCode !== 200) {
+        response.resume();
+        return reject(new Error(`yt-dlp download failed: HTTP ${response.statusCode}`));
+      }
+      const output = fs.createWriteStream(destination);
+      pipeline(response, output, err => err ? reject(err) : resolve());
+    }).on("error", reject);
+  });
+}
+
+async function ensureYtDlp() {
+  if (fs.existsSync(YTDLP_PATH)) {
+    try {
+      await new Promise((resolve, reject) =>
+        execFile(YTDLP_PATH, ["--version"], (err) => err ? reject(err) : resolve())
+      );
+      return;
+    } catch {
+      fs.rmSync(YTDLP_PATH, { force: true });
+    }
+  }
+
+  fs.mkdirSync(BIN_DIR, { recursive: true });
+  const arch = process.arch === "arm64" ? "aarch64" : "x86_64";
+  const asset = arch === "aarch64" ? "yt-dlp_linux_aarch64" : "yt-dlp_linux";
+  const url = `https://github.com/yt-dlp/yt-dlp/releases/latest/download/${asset}`;
+  const tempPath = `${YTDLP_PATH}.download`;
+  console.log(`Downloading yt-dlp for Linux (${arch})...`);
+  await downloadFile(url, tempPath);
+  fs.renameSync(tempPath, YTDLP_PATH);
+  fs.chmodSync(YTDLP_PATH, 0o755);
+  await new Promise((resolve, reject) =>
+    execFile(YTDLP_PATH, ["--version"], (err, stdout) =>
+      err ? reject(err) : resolve(stdout)
+    )
+  );
+  console.log("yt-dlp installed successfully.");
+}
+
 function runYtDlp(url, out) {
   return new Promise((resolve, reject) => {
-    execFile("yt-dlp", ["--no-playlist", "--max-filesize", `${MAX_FILE_MB}M`, "-o", out, url],
+    execFile(YTDLP_PATH, ["--no-playlist", "--max-filesize", `${MAX_FILE_MB}M`, "-o", out, url],
       { timeout: 120000, maxBuffer: 5 * 1024 * 1024 },
       (err, stdout, stderr) => err ? reject(new Error(stderr || err.message)) : resolve(stdout));
   });
@@ -159,4 +212,12 @@ bot.command("broadcast", async ctx => {
 });
 
 bot.catch(err => console.error("Bot error:", err));
-bot.start({ onStart: info => console.log(`Bot @${info.username} started (polling)` ) });
+(async () => {
+  try {
+    await ensureYtDlp();
+  } catch (e) {
+    console.error("Automatic yt-dlp installation failed:", e.message);
+    console.error("The bot will start, but Instagram downloads will not work until yt-dlp is available.");
+  }
+  bot.start({ onStart: info => console.log(`Bot @${info.username} started (polling)` ) });
+})();
