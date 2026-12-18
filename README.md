@@ -40,3 +40,7 @@ This bot does not read Instagram DMs or automatically bridge an Instagram accoun
 - Added user buttons for download, help, and required-channel links.
 - Admin reply keyboard includes download, help, channel management, broadcast, and user statistics.
 - Telegram does not let bots choose custom colors for individual reply-keyboard buttons. Button emoji and layout are customized; actual colors follow the Telegram app theme.
+
+
+## Version 1.6 - Fixed persistent keyboard
+This release actually replaces the user inline menu with a Telegram persistent reply keyboard. Run `/start` after deployment to make Telegram display the new keyboard. Admins see additional management, broadcast and stats buttons. Telegram controls the button colors based on the user's app theme.

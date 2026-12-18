@@ -1,5 +1,5 @@
 require("dotenv").config();
-const { Bot, InlineKeyboard } = require("grammy");
+const { Bot, InlineKeyboard, Keyboard } = require("grammy");
 const { execFile } = require("child_process");
 const fs = require("fs");
 const path = require("path");
@@ -79,13 +79,25 @@ async function gate(ctx) {
   }
   return true;
 }
-const menu = new InlineKeyboard()
-  .text("دانلود پست", "help_post").row()
-  .text("راهنما", "help");
+// Persistent keyboard shown below the message composer.
+const menu = new Keyboard()
+  .text("📥 دانلود پست").text("❔ راهنما").row()
+  .text("📢 کانال عضویت")
+  .resized()
+  .persistent();
+
+const adminMenu = new Keyboard()
+  .text("📥 دانلود پست").text("❔ راهنما").row()
+  .text("➕ مدیریت کانال‌ها").text("📣 پیام همگانی").row()
+  .text("📊 آمار کاربران")
+  .resized()
+  .persistent();
 bot.command("start", async ctx => {
   rememberUser(ctx);
   if (!(await gate(ctx))) return;
-  await ctx.reply("سلام! لینک عمومی پست، ریلز یا ویدیوی اینستاگرام را ارسال کن تا فایل آن را برایت دریافت کنم.", { reply_markup: menu });
+  await ctx.reply("سلام! 👋\\nلینک عمومی پست یا ریلز اینستاگرام را بفرست تا فایلش را برایت دانلود کنم.", {
+    reply_markup: isAdmin(ctx) ? adminMenu : menu
+  });
 });
 bot.callbackQuery("check_join", async ctx => {
   await ctx.answerCallbackQuery();
@@ -93,18 +105,10 @@ bot.callbackQuery("check_join", async ctx => {
     await ctx.reply("دسترسی شما به ربات مسدود شده است.");
     return;
   }
-  if (await joined(ctx)) await ctx.reply("عضویت تأیید شد. حالا لینک اینستاگرام را ارسال کن.", { reply_markup: menu });
+  if (await joined(ctx)) await ctx.reply("عضویت تأیید شد. حالا لینک اینستاگرام را ارسال کن.", {
+    reply_markup: isAdmin(ctx) ? adminMenu : menu
+  });
   else await ctx.reply("هنوز عضویت شما تأیید نشده است. اگر عضو کانال هستی، چند لحظه بعد دوباره بررسی کن.");
-});
-bot.callbackQuery("help_post", async ctx => {
-  await ctx.answerCallbackQuery();
-  if (!(await gate(ctx))) return;
-  await ctx.reply("لینک عمومی پست یا ریلز اینستاگرام را کپی و همین‌جا ارسال کن.");
-});
-bot.callbackQuery("help", async ctx => {
-  await ctx.answerCallbackQuery();
-  if (!(await gate(ctx))) return;
-  await ctx.reply("۱) در اینستاگرام گزینه Copy link را بزن.\\n۲) لینک را برای ربات بفرست.\\n۳) ربات تلاش می‌کند فایل را دانلود و ارسال کند.\\n\\nمحتوای خصوصی یا نیازمند ورود ممکن است قابل دریافت نباشد.");
 });
 
 
@@ -178,6 +182,38 @@ function runYtDlp(url, out) {
       (err, stdout, stderr) => err ? reject(new Error(stderr || err.message)) : resolve(stdout));
   });
 }
+bot.hears("📥 دانلود پست", async ctx => {
+  if (!(await gate(ctx))) return;
+  await ctx.reply("🔗 لینک عمومی پست یا ریلز اینستاگرام را بفرست.");
+});
+bot.hears("❔ راهنما", async ctx => {
+  if (!(await gate(ctx))) return;
+  await ctx.reply("✨ روش دانلود:\\n۱) در اینستاگرام Copy link را بزن.\\n۲) لینک را همین‌جا ارسال کن.\\n۳) فایل دانلودشده را در تلگرام دریافت می‌کنی.\\n\\n🔒 محتوای خصوصی ممکن است قابل دانلود نباشد.");
+});
+bot.hears("📢 کانال عضویت", async ctx => {
+  const kb = new InlineKeyboard();
+  for (const channel of requiredChannels()) {
+    const extra = data.channels.find(c => c.username === channel);
+    const url = extra?.url || (channel.startsWith("@") ? `https://t.me/${channel.slice(1)}` : CHANNEL_URL);
+    kb.url(`عضویت در ${channel}`, url).row();
+  }
+  kb.text("بررسی عضویت", "check_join");
+  await ctx.reply("برای استفاده از ربات باید عضو کانال‌های زیر باشی:", { reply_markup: kb });
+});
+bot.hears("➕ مدیریت کانال‌ها", async ctx => {
+  if (!isAdmin(ctx)) return;
+  await ctx.reply("مدیریت کانال‌های عضویت اجباری:", { reply_markup: adminKeyboard() });
+});
+bot.hears("📣 پیام همگانی", async ctx => {
+  if (!isAdmin(ctx)) return;
+  adminInput.set(ctx.from.id, "broadcast");
+  await ctx.reply("متن پیامی را که می‌خواهی برای کاربران ثبت‌شده ارسال شود بفرست.");
+});
+bot.hears("📊 آمار کاربران", async ctx => {
+  if (!isAdmin(ctx)) return;
+  await ctx.reply(`کاربران: ${data.users.length}\\nمسدودشده‌ها: ${data.blocked.length}\\nکانال‌های اجباری: ${requiredChannels().length}`, { reply_markup: adminMenu });
+});
+
 bot.on("message:text", async ctx => {
   rememberUser(ctx);
   const text = ctx.message.text.trim();
@@ -255,7 +291,7 @@ bot.command("help", async ctx => {
 
 bot.command("admin", async ctx => {
   if (!isAdmin(ctx)) return;
-  await ctx.reply(`پنل مدیریت\\nکاربران: ${data.users.length}\\nمسدودشده‌ها: ${data.blocked.length}\\nکانال‌های اجباری: ${requiredChannels().length}`, { reply_markup: adminKeyboard() });
+  await ctx.reply(`پنل مدیریت\\nکاربران: ${data.users.length}\\nمسدودشده‌ها: ${data.blocked.length}\\nکانال‌های اجباری: ${requiredChannels().length}`, { reply_markup: adminMenu });
 });
 bot.callbackQuery("admin_stats", async ctx => {
   await ctx.answerCallbackQuery();
