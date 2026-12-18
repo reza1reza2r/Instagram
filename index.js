@@ -79,6 +79,24 @@ async function gate(ctx) {
   }
   return true;
 }
+
+// Global access lock: non-members cannot use any bot feature or send other updates.
+// /start and the membership-check callback are allowed so users can join and re-check.
+bot.use(async (ctx, next) => {
+  if (!ctx.from || isAdmin(ctx)) return next();
+
+  const messageText = ctx.message?.text?.trim();
+  const callbackData = ctx.callbackQuery?.data;
+  const isStart = messageText === "/start" || messageText?.startsWith("/start ");
+  const isMembershipCheck = callbackData === "check_join";
+  const isMembershipMenu = messageText === "📢 کانال عضویت";
+
+  if (isStart || isMembershipCheck || isMembershipMenu) return next();
+
+  if (!(await gate(ctx))) return;
+  return next();
+});
+
 // Persistent keyboard shown below the message composer.
 const menu = new Keyboard()
   .text("📥 دانلود پست").text("❔ راهنما").row()
@@ -95,7 +113,7 @@ const adminMenu = new Keyboard()
 bot.command("start", async ctx => {
   rememberUser(ctx);
   if (!(await gate(ctx))) return;
-  await ctx.reply("سلام! 👋\\nلینک عمومی پست یا ریلز اینستاگرام را بفرست تا فایلش را برایت دانلود کنم.", {
+  await ctx.reply("سلام! 👋\\nلینک پست یا ریلز رو بفرست؛ فایلش رو برات می‌فرستم.", {
     reply_markup: isAdmin(ctx) ? adminMenu : menu
   });
 });
@@ -182,6 +200,31 @@ function runYtDlp(url, out) {
       (err, stdout, stderr) => err ? reject(new Error(stderr || err.message)) : resolve(stdout));
   });
 }
+
+// Extract the complete audio track from the downloaded post as an MP3 fallback.
+// ffmpeg-static is preferred; the system ffmpeg executable is used if available.
+function extractPostAudio(videoPath, audioPath) {
+  let ffmpegPath = "ffmpeg";
+  try {
+    ffmpegPath = require("ffmpeg-static") || "ffmpeg";
+  } catch {}
+  return new Promise((resolve, reject) => {
+    execFile(ffmpegPath, [
+      "-y", "-i", videoPath, "-vn",
+      "-codec:a", "libmp3lame", "-q:a", "4",
+      "-map_metadata", "0", audioPath
+    ], { timeout: 120000, maxBuffer: 5 * 1024 * 1024 },
+    (err, stdout, stderr) => {
+      if (err) return reject(new Error(stderr || err.message));
+      try {
+        if (!fs.existsSync(audioPath) || fs.statSync(audioPath).size < 1024) {
+          return reject(new Error("فایل صوتی خالی است."));
+        }
+        resolve(audioPath);
+      } catch (e) { reject(e); }
+    });
+  });
+}
 bot.hears("📥 دانلود پست", async ctx => {
   if (!(await gate(ctx))) return;
   await ctx.reply("🔗 لینک عمومی پست یا ریلز اینستاگرام را بفرست.");
@@ -264,17 +307,42 @@ bot.on("message:text", async ctx => {
     await runYtDlp(url, out);
     const files = fs.readdirSync(dir).map(f => path.join(dir, f)).filter(f => fs.statSync(f).isFile());
     if (!files.length) throw new Error("فایلی دریافت نشد.");
-    for (const file of files) {
+    const videoFiles = files.filter(file => [".mp4", ".mov", ".m4v"].includes(path.extname(file).toLowerCase()));
+    const imageFiles = files.filter(file => [".jpg", ".jpeg", ".png", ".webp"].includes(path.extname(file).toLowerCase()));
+    const otherFiles = files.filter(file => !videoFiles.includes(file) && !imageFiles.includes(file));
+
+    for (const file of [...videoFiles, ...imageFiles, ...otherFiles]) {
       const size = fs.statSync(file).size;
       if (size > MAX_FILE_MB * 1024 * 1024) throw new Error("حجم فایل از محدودیت مجاز بیشتر است.");
-      const stream = fs.createReadStream(file);
+      const input = new (require("grammy").InputFile)(fs.createReadStream(file), path.basename(file));
       const ext = path.extname(file).toLowerCase();
       if ([".jpg", ".jpeg", ".png", ".webp"].includes(ext))
-        await ctx.replyWithPhoto(new (require("grammy").InputFile)(stream, path.basename(file)));
+        await ctx.replyWithPhoto(input);
       else if ([".mp4", ".mov", ".m4v"].includes(ext))
-        await ctx.replyWithVideo(new (require("grammy").InputFile)(stream, path.basename(file)));
+        await ctx.replyWithVideo(input);
       else
-        await ctx.replyWithDocument(new (require("grammy").InputFile)(stream, path.basename(file)));
+        await ctx.replyWithDocument(input);
+    }
+
+    // If Instagram's original full-length audio track is not separately available,
+    // send the complete audio contained in the downloaded post as an MP3 file.
+    for (const video of videoFiles) {
+      const audioPath = path.join(dir, `${path.parse(video).name}-post-audio.mp3`);
+      try {
+        await extractPostAudio(video, audioPath);
+        const audioSize = fs.statSync(audioPath).size;
+        if (audioSize > MAX_FILE_MB * 1024 * 1024) {
+          await ctx.reply("ویدیو ارسال شد، اما فایل صوتی به‌دلیل حجم زیاد قابل ارسال نیست.");
+          continue;
+        }
+        await ctx.replyWithAudio(
+          new (require("grammy").InputFile)(fs.createReadStream(audioPath), path.basename(audioPath)),
+          { caption: "🎵 صدای کامل همین پست" }
+        );
+      } catch (audioError) {
+        console.error("Audio extraction failed:", audioError.message);
+        await ctx.reply("ویدیو ارسال شد، اما استخراج فایل صوتی ممکن نشد. بررسی کن ffmpeg نصب شده باشد.");
+      }
     }
   } catch (e) {
     console.error(e);
