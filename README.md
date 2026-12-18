@@ -33,3 +33,10 @@ This bot does not read Instagram DMs or automatically bridge an Instagram accoun
 - Broadcast reaches users who have previously started the bot and are saved in `bot-data.json`; Telegram cannot message arbitrary users who have never opened the bot.
 - The bot must be an administrator in every required channel.
 - Remove an added channel with `/removechannel @channel`. The default channel remains required.
+
+
+## Version 1.5 - Reply keyboard layout
+- Replaced the ordinary user menu with a persistent two-column Telegram reply keyboard below the message composer, matching the supplied visual reference.
+- Added user buttons for download, help, and required-channel links.
+- Admin reply keyboard includes download, help, channel management, broadcast, and user statistics.
+- Telegram does not let bots choose custom colors for individual reply-keyboard buttons. Button emoji and layout are customized; actual colors follow the Telegram app theme.
