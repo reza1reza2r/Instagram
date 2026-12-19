@@ -1,7 +1,7 @@
 {
   "name": "instagram-telegram-bot",
-  "version": "1.9.0",
-  "description": "Telegram Instagram downloader with post-audio extraction fallback",
+  "version": "3.0.0",
+  "description": "Telegram Instagram downloader with advanced admin dashboard, channel controls and post-audio extraction",
   "main": "index.js",
   "scripts": { "start": "node index.js" },
   "dependencies": {

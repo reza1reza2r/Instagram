@@ -1,21 +1,30 @@
-Instagram Telegram Bot v1.9
+Instagram Telegram Bot v3.0
 
-Install:
+نصب روی Wispbyte:
   npm install
-Start:
   npm start
 
-Environment variables:
-  BOT_TOKEN       Telegram bot token
-  ADMIN_ID        Admin Telegram numeric ID (default 8311162750)
-  FORCE_CHANNEL  Default required channel (default @panelreza)
-  FORCE_CHANNEL_URL
-  MAX_FILE_MB     Maximum media size in MB (default 49)
+متغیرهای محیطی (Environment Variables):
+  BOT_TOKEN       توکن ربات تلگرام
+  ADMIN_ID        آیدی عددی ادمین اصلی (پیش‌فرض 8311162750)
+  FORCE_CHANNEL   کانال اجباری پیش‌فرض (پیش‌فرض @panelreza)
+  FORCE_CHANNEL_URL لینک کانال اجباری پیش‌فرض
+  MAX_FILE_MB     حداکثر حجم فایل به مگابایت (پیش‌فرض 49)
 
-Audio behavior:
-- The bot downloads and sends the Instagram post/reel.
-- It then extracts the complete audio track present in that downloaded post and sends it as MP3.
-- This is the post's own audio track, not a separately fetched full-length Instagram music catalog track.
-- ffmpeg-static is installed through npm and is used for MP3 extraction. If package installation is restricted, a working ffmpeg binary must be available on PATH.
+قابلیت‌های پنل مدیریت:
+- آمار پیشرفته: تعداد کاربران، کاربران فعال ۲۴ ساعت، مسدودی‌ها، دانلودهای موفق و تعداد کانال‌ها.
+- مدیریت کاربران: فهرست صفحه‌بندی‌شده، جست‌وجو با آیدی، مسدودسازی و رفع مسدودی.
+- مدیریت کانال‌های اجباری: افزودن، فهرست و حذف کانال‌ها.
+- پیام همگانی: ارسال متن، عکس، ویدیو و فایل با کپی پیام اصلی.
+- گزارش ۲۰ فعالیت اخیر ربات.
+- تنظیم متن شروع و سقف حجم فایل.
+- مدیریت ادمین فرعی: فقط ادمین اصلی می‌تواند ادمین اضافه یا حذف کند. ادمین‌های فرعی به ابزارهای عملیاتی پنل دسترسی دارند اما نمی‌توانند ادمین دیگری تعریف کنند.
 
-The bot retains the membership gate, multi-channel admin management, broadcast and yt-dlp auto-install logic from the supplied index.js.
+نکات مهم:
+- فایل bot-data.json شامل کاربران، کانال‌ها، ادمین‌های فرعی، آمار و تنظیمات است. هنگام جایگزینی نسخه، این فایل را حذف نکنید.
+- برای بررسی عضویت، ربات باید در همه کانال‌های اجباری ادمین باشد.
+- تغییر سقف حجم از پنل تا زمان اجرای فعلی اعمال می‌شود؛ برای ماندگاری بعد از ری‌استارت مقدار MAX_FILE_MB را در Environment Variables تغییر دهید.
+- برای پیام همگانی، پیام موردنظر (متن یا رسانه) را بعد از زدن دکمه پیام همگانی ارسال کنید.
+- ربات صدای موجود در خود ویدیوی پست را به MP3 استخراج می‌کند؛ دریافت آهنگ کامل از کاتالوگ موسیقی اینستاگرام تضمین‌شده نیست.
+- ffmpeg-static از طریق npm نصب می‌شود؛ در صورت محدودیت نصب، ffmpeg باید روی PATH موجود باشد.
+- دانلود اینستاگرام به دسترسی yt-dlp و محدودیت‌های خود اینستاگرام/میزبان وابسته است.
