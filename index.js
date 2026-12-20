@@ -25,12 +25,13 @@ function loadData() {
       blocked: Array.isArray(saved.blocked) ? saved.blocked : [],
       channels: Array.isArray(saved.channels) ? saved.channels : [],
       admins: Array.isArray(saved.admins) ? saved.admins : [],
+      songs: Array.isArray(saved.songs) ? saved.songs : [],
       downloads: Number(saved.downloads || 0),
       activity: saved.activity && typeof saved.activity === "object" ? saved.activity : {},
       logs: Array.isArray(saved.logs) ? saved.logs.slice(-200) : [],
       welcomeText: typeof saved.welcomeText === "string" ? saved.welcomeText : "✨ به ربات دانلود اینستاگرام خوش اومدی!\n\n📎 لینک عمومی پست یا ریلز رو بفرست تا فایلش رو دریافت کنی.",
       defaultChannelEnabled: saved.defaultChannelEnabled !== false };
-  } catch { return { users: [], blocked: [], channels: [], admins: [], downloads: 0, activity: {}, logs: [], welcomeText: "✨ به ربات دانلود اینستاگرام خوش اومدی!\n\n📎 لینک عمومی پست یا ریلز رو بفرست تا فایلش رو دریافت کنی.", defaultChannelEnabled: true }; }
+  } catch { return { users: [], blocked: [], channels: [], admins: [], songs: [], downloads: 0, activity: {}, logs: [], welcomeText: "✨ به ربات دانلود اینستاگرام خوش اومدی!\n\n📎 لینک عمومی پست یا ریلز رو بفرست تا فایلش رو دریافت کنی.", defaultChannelEnabled: true }; }
 }
 let data = loadData();
 function saveData() {
@@ -47,7 +48,8 @@ function adminKeyboard() {
     .text("📊 آمار پیشرفته", "admin_stats").text("👥 مدیریت کاربران", "admin_users").row()
     .text("➕ افزودن کانال", "admin_add_channel").text("➖ حذف کانال", "admin_remove_list").row()
     .text("📋 فهرست کانال‌ها", "admin_channels").text("📢 پیام همگانی", "admin_broadcast").row()
-    .text("🧾 گزارش فعالیت", "admin_logs").text("⚙️ تنظیمات", "admin_settings").row();
+    .text("🧾 گزارش فعالیت", "admin_logs").text("⚙️ تنظیمات", "admin_settings").row()
+    .text("🎵 آهنگ‌های کانال", "admin_songs").row();
   return kb;
 }
 function adminKeyboardFor(ctx) {
@@ -61,6 +63,55 @@ function channelRemoveKeyboard() {
   channels.forEach((channel, index) => kb.text(`🗑 ${channel}`.slice(0, 60), `admin_remove:${index}`).row());
   kb.text("↩️ بازگشت به مدیریت", "admin_back");
   return kb;
+}
+
+const SONGS_PER_PAGE = 8;
+function songsTargetChannels() {
+  const channels = requiredChannels();
+  return channels.length ? channels : [CHANNEL];
+}
+function songsMenuText() {
+  return `🎵 آهنگ‌های کانال\n\n🎼 تعداد آهنگ‌های ذخیره‌شده: ${data.songs.length}\n\n📤 برای ارسال به کانال روی عنوان آهنگ بزن.\n🗑 با دکمه سبد، آهنگ را حذف کن.\n➕ با دکمه «آپلود آهنگ جدید» آهنگ تازه ذخیره کن.`;
+}
+function songsKeyboard(page = 0) {
+  const kb = new InlineKeyboard().text("➕ آپلود آهنگ جدید", "admin_upload_song").row();
+  const pages = Math.max(1, Math.ceil(data.songs.length / SONGS_PER_PAGE));
+  const current = Math.min(Math.max(0, page), pages - 1);
+  const items = data.songs.slice().reverse().slice(current * SONGS_PER_PAGE, current * SONGS_PER_PAGE + SONGS_PER_PAGE);
+  for (const song of items) {
+    const rawTitle = String(song.title || song.performer || `آهنگ ${song.id}`);
+    const shortTitle = rawTitle.length > 30 ? rawTitle.slice(0, 30) + "…" : rawTitle;
+    kb.text(`📤 ${shortTitle}`, `admin_send_song:${song.id}`).text("🗑", `admin_delete_song:${song.id}`).row();
+  }
+  if (pages > 1) {
+    if (current > 0) kb.text("⬅️ قبلی", `admin_songs_page:${current - 1}`);
+    if (current < pages - 1) kb.text("بعدی ➡️", `admin_songs_page:${current + 1}`);
+    kb.row();
+  }
+  kb.text("↩️ بازگشت به مدیریت", "admin_back");
+  return kb;
+}
+async function sendSongToChannel(ctx, song, channel) {
+  const opts = {};
+  if (song.caption) opts.caption = song.caption;
+  if (song.mediaType === "audio") {
+    if (song.title) opts.title = song.title;
+    if (song.performer) opts.performer = song.performer;
+  }
+  try {
+    if (song.mediaType === "audio") await ctx.api.sendAudio(channel, song.fileId, opts);
+    else if (song.mediaType === "voice") await ctx.api.sendVoice(channel, song.fileId, opts);
+    else await ctx.api.sendDocument(channel, song.fileId, opts);
+    logEvent("song_sent", `${song.title || song.id} -> ${channel}`);
+    await ctx.reply(`✅ آهنگ «${song.title || song.id}» به کانال ${channel} ارسال شد.`, {
+      reply_markup: new InlineKeyboard().text("🎵 آهنگ‌های کانال", "admin_songs").row().text("↩️ بازگشت به مدیریت", "admin_back")
+    });
+  } catch (e) {
+    console.error("Send song failed:", e.message || e);
+    await ctx.reply(`❌ ارسال آهنگ به کانال ${channel} ناموفق بود.\nجزئیات: ${String(e.message || e).slice(0, 500)}\n\nمطمئن شو ربات در کانال ادمین است و شناسه کانال درست است.`, {
+      reply_markup: new InlineKeyboard().text("🔄 تلاش دوباره", `admin_send_song:${song.id}`).row().text("🎵 آهنگ‌های کانال", "admin_songs")
+    });
+  }
 }
 
 function isOwner(ctx) { return ctx.from?.id === ADMIN_ID; }
@@ -304,12 +355,57 @@ bot.hears("👥 کاربران", async ctx => {
   await ctx.reply("👥 مدیریت کاربران", { reply_markup: userListKeyboard(0) });
 });
 
+// Admin song upload: saves Telegram file_id + metadata so the song can be sent to the channel later.
+bot.on(["message:audio", "message:document", "message:voice"], async (ctx, next) => {
+  if (!isAdmin(ctx) || adminInput.get(ctx.from.id) !== "upload_song") return next();
+  const msg = ctx.message;
+  if (msg.document && !msg.audio && !msg.voice) {
+    const mime = msg.document.mime_type || "";
+    const fileName = msg.document.file_name || "";
+    const looksLikeAudio = mime.startsWith("audio/") || /\.(mp3|m4a|m4b|ogg|oga|opus|wav|flac|aac|wma|aiff|amr)$/i.test(fileName);
+    if (!looksLikeAudio) {
+      return ctx.reply("⚠️ این فایل صوتی نیست. یک فایل آهنگ (مثل mp3، m4a یا ogg) بفرست یا دکمه انصراف را بزن.", {
+        reply_markup: new InlineKeyboard().text("❌ انصراف", "admin_cancel_input")
+      });
+    }
+  }
+  const media = msg.audio || msg.voice || msg.document;
+  const mediaType = msg.audio ? "audio" : msg.voice ? "voice" : "document";
+  let id = crypto.randomBytes(4).toString("hex");
+  while (data.songs.some(s => s.id === id)) id = crypto.randomBytes(4).toString("hex");
+  const song = {
+    id,
+    fileId: media.file_id,
+    mediaType,
+    title: String(msg.audio?.title || msg.audio?.file_name || msg.voice?.title || msg.document?.file_name || "").trim().slice(0, 120),
+    performer: String(msg.audio?.performer || "").trim().slice(0, 80),
+    caption: String(msg.caption || "").trim().slice(0, 900),
+    addedAt: new Date().toISOString()
+  };
+  data.songs.push(song);
+  saveData();
+  adminInput.delete(ctx.from.id);
+  logEvent("song_added", song.title || song.id);
+  const typeLabel = { audio: "Audio", voice: "Voice", document: "فایل صوتی (Document)" }[song.mediaType];
+  await ctx.reply(`✅ آهنگ ذخیره شد.\n\n🎵 عنوان: ${song.title || "بدون عنوان"}${song.performer ? `\n🎤 خواننده: ${song.performer}` : ""}\n📦 نوع: ${typeLabel}${song.caption ? `\n📝 کپشن: ${song.caption.slice(0, 100)}` : ""}\n\nمی‌تونی همین‌جا به کانال بفرستیش یا بعداً از «🎵 آهنگ‌های کانال» ارسالش کنی.`, {
+    reply_markup: new InlineKeyboard().text("📤 ارسال به کانال", `admin_send_song:${song.id}`).row()
+      .text("🎵 آهنگ‌های کانال", "admin_songs").row().text("↩️ بازگشت به مدیریت", "admin_back")
+  });
+});
+
 bot.on("message", async ctx => {
   rememberUser(ctx);
   const text = (ctx.message?.text || ctx.message?.caption || "").trim();
 
   if (isAdmin(ctx) && adminInput.has(ctx.from.id)) {
     const action = adminInput.get(ctx.from.id);
+    if (action === "upload_song") {
+      if (["لغو", "cancel", "/cancel"].includes(text.toLowerCase())) {
+        adminInput.delete(ctx.from.id);
+        return ctx.reply("❌ آپلود آهنگ لغو شد.", { reply_markup: adminKeyboardFor(ctx) });
+      }
+      return ctx.reply("🎵 لطفاً خود فایل آهنگ را بفرست (Audio، فایل صوتی یا Voice). برای انصراف «لغو» را بفرست یا دکمه انصراف را بزن.");
+    }
     adminInput.delete(ctx.from.id);
     if (action === "add_channel") {
       const parts = text.split("|").map(v => v.trim());
@@ -531,6 +627,55 @@ bot.callbackQuery("admin_add_admin", async ctx => {
 bot.callbackQuery("admin_remove_admin", async ctx => {
   await ctx.answerCallbackQuery(); if (!isOwner(ctx)) return;
   adminInput.set(ctx.from.id, "remove_admin"); await ctx.reply("آیدی عددی ادمینی را که باید حذف شود بفرست.");
+});
+bot.callbackQuery("admin_songs", async ctx => {
+  await ctx.answerCallbackQuery(); if (!isAdmin(ctx)) return;
+  await ctx.reply(songsMenuText(), { reply_markup: songsKeyboard(0) });
+});
+bot.callbackQuery(/^admin_songs_page:(\d+)$/, async ctx => {
+  await ctx.answerCallbackQuery(); if (!isAdmin(ctx)) return;
+  await ctx.reply(songsMenuText(), { reply_markup: songsKeyboard(Number(ctx.match[1])) });
+});
+bot.callbackQuery("admin_upload_song", async ctx => {
+  await ctx.answerCallbackQuery(); if (!isAdmin(ctx)) return;
+  adminInput.set(ctx.from.id, "upload_song");
+  await ctx.reply("🎵 فایل آهنگ را بفرست.\n\nآهنگ را می‌تونی به‌صورت Audio (با عنوان و نام خواننده)، فایل صوتی (Document) یا Voice بفرستی. کپشنی که روی آهنگ می‌نویسی همراه ارسال به کانال فرستاده می‌شود.\n\nبرای انصراف دکمه زیر را بزن یا «لغو» بفرست.", {
+    reply_markup: new InlineKeyboard().text("❌ انصراف", "admin_cancel_input")
+  });
+});
+bot.callbackQuery("admin_cancel_input", async ctx => {
+  await ctx.answerCallbackQuery(); if (!isAdmin(ctx)) return;
+  adminInput.delete(ctx.from.id);
+  await ctx.reply("❌ آپلود آهنگ لغو شد.", { reply_markup: adminKeyboardFor(ctx) });
+});
+bot.callbackQuery(/^admin_delete_song:([a-f0-9]+)$/, async ctx => {
+  await ctx.answerCallbackQuery(); if (!isAdmin(ctx)) return;
+  const song = data.songs.find(s => s.id === ctx.match[1]);
+  if (!song) return ctx.reply("این آهنگ از قبل حذف شده است.", { reply_markup: songsKeyboard(0) });
+  data.songs = data.songs.filter(s => s.id !== song.id);
+  saveData(); logEvent("song_deleted", song.title || song.id);
+  await ctx.reply(`🗑 آهنگ «${song.title || song.id}» حذف شد.\n\n${songsMenuText()}`, { reply_markup: songsKeyboard(0) });
+});
+bot.callbackQuery(/^admin_send_song:([a-f0-9]+)$/, async ctx => {
+  await ctx.answerCallbackQuery(); if (!isAdmin(ctx)) return;
+  const song = data.songs.find(s => s.id === ctx.match[1]);
+  if (!song) return ctx.reply("این آهنگ پیدا نشد؛ شاید حذف شده باشد.", { reply_markup: songsKeyboard(0) });
+  const targets = songsTargetChannels();
+  if (targets.length > 1) {
+    const kb = new InlineKeyboard();
+    for (let i = 0; i < targets.length; i++) kb.text(`📤 ارسال به ${targets[i]}`.slice(0, 60), `admin_send_song_ch:${song.id}:${i}`).row();
+    kb.text("🎵 آهنگ‌های کانال", "admin_songs").row().text("↩️ بازگشت به مدیریت", "admin_back");
+    return ctx.reply(`کانال مقصد برای آهنگ «${song.title || song.id}» را انتخاب کن:`, { reply_markup: kb });
+  }
+  await sendSongToChannel(ctx, song, targets[0]);
+});
+bot.callbackQuery(/^admin_send_song_ch:([a-f0-9]+):(\d+)$/, async ctx => {
+  await ctx.answerCallbackQuery(); if (!isAdmin(ctx)) return;
+  const song = data.songs.find(s => s.id === ctx.match[1]);
+  if (!song) return ctx.reply("این آهنگ پیدا نشد؛ شاید حذف شده باشد.", { reply_markup: songsKeyboard(0) });
+  const channel = songsTargetChannels()[Number(ctx.match[2])];
+  if (!channel) return ctx.reply("کانال انتخاب‌شده پیدا نشد؛ دوباره از «آهنگ‌های کانال» تلاش کن.", { reply_markup: songsKeyboard(0) });
+  await sendSongToChannel(ctx, song, channel);
 });
 bot.callbackQuery("admin_back", async ctx => {
   await ctx.answerCallbackQuery();
