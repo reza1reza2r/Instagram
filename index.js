@@ -270,9 +270,9 @@ function runYtDlp(url, out) {
       "--socket-timeout", "12",
       "--retries", "1",
       "--fragment-retries", "1",
-      "--concurrent-fragments", "4",
+      "--concurrent-fragments", "8",
       "--max-filesize", `${MAX_FILE_MB}M`,
-      "-f", "bv*+ba/b",
+      "-f", "b[ext=mp4]/b/bv*+ba",
       "--merge-output-format", "mp4",
       "-o", out,
       url
@@ -282,30 +282,6 @@ function runYtDlp(url, out) {
   });
 }
 
-// Extract the complete audio track from the downloaded post as an MP3 fallback.
-// ffmpeg-static is preferred; the system ffmpeg executable is used if available.
-function extractPostAudio(videoPath, audioPath) {
-  let ffmpegPath = "ffmpeg";
-  try {
-    ffmpegPath = require("ffmpeg-static") || "ffmpeg";
-  } catch {}
-  return new Promise((resolve, reject) => {
-    execFile(ffmpegPath, [
-      "-y", "-i", videoPath, "-vn",
-      "-codec:a", "libmp3lame", "-q:a", "4",
-      "-map_metadata", "0", audioPath
-    ], { timeout: 120000, maxBuffer: 5 * 1024 * 1024 },
-    (err, stdout, stderr) => {
-      if (err) return reject(new Error(stderr || err.message));
-      try {
-        if (!fs.existsSync(audioPath) || fs.statSync(audioPath).size < 1024) {
-          return reject(new Error("فایل صوتی خالی است."));
-        }
-        resolve(audioPath);
-      } catch (e) { reject(e); }
-    });
-  });
-}
 function statsText() {
   const active24h = Object.values(data.activity).filter(v => Date.now() - new Date(v).getTime() < 86400000).length;
   return `📊 آمار ربات\n\n👥 کل کاربران: ${data.users.length}\n🟢 فعال در ۲۴ ساعت: ${active24h}\n🚫 مسدودشده: ${data.blocked.length}\n📥 دانلودهای موفق: ${data.downloads}\n📢 کانال‌های اجباری: ${requiredChannels().length}\n📦 سقف حجم فایل: ${MAX_FILE_MB}MB`;
@@ -501,26 +477,6 @@ bot.on("message", async ctx => {
         await ctx.replyWithDocument(input);
     }
 
-    // If Instagram's original full-length audio track is not separately available,
-    // send the complete audio contained in the downloaded post as an MP3 file.
-    for (const video of videoFiles) {
-      const audioPath = path.join(dir, `${path.parse(video).name}-post-audio.mp3`);
-      try {
-        await extractPostAudio(video, audioPath);
-        const audioSize = fs.statSync(audioPath).size;
-        if (audioSize > MAX_FILE_MB * 1024 * 1024) {
-          await ctx.reply("ویدیو ارسال شد، اما فایل صوتی به‌دلیل حجم زیاد قابل ارسال نیست.");
-          continue;
-        }
-        await ctx.replyWithAudio(
-          new (require("grammy").InputFile)(fs.createReadStream(audioPath), path.basename(audioPath)),
-          { caption: "🎵 صدای کامل همین پست" }
-        );
-      } catch (audioError) {
-        console.error("Audio extraction failed:", audioError.message);
-        await ctx.reply("ویدیو ارسال شد، اما استخراج فایل صوتی ممکن نشد. بررسی کن ffmpeg نصب شده باشد.");
-      }
-    }
   } catch (e) {
     console.error(e);
     await ctx.reply("دانلود انجام نشد. ممکن است لینک خصوصی باشد یا میزبان yt-dlp را نصب نکرده باشد.\nجزئیات: " + String(e.message).slice(0, 700));

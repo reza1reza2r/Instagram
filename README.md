@@ -22,6 +22,11 @@ Node.js + grammY polling bot. Users join `@panelreza`, then send a copied public
 - `/unblock ID` - unblock a user
 - `/broadcast message` - broadcast text
 
+## Behavior and download speed
+- After a link is sent, the bot downloads the post with `yt-dlp` and sends only the post's own media (video or photo). It does not extract or send a separate MP3 audio file, which keeps downloads fast.
+- `yt-dlp` prefers a single combined MP4 format (so no separate video/audio merge is needed) and falls back to the best combined format or merged video+audio only when necessary.
+- The `MAX_FILE_MB` size cap still applies to every file that is sent.
+
 ## Limitations
 This bot does not read Instagram DMs or automatically bridge an Instagram account to Telegram. Users must copy the Instagram URL and send it to the Telegram bot. Private/login-gated posts may not be downloadable. Downloading depends on `yt-dlp` being installed on the host and Instagram allowing access.
 
